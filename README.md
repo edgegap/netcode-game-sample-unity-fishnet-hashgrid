@@ -18,11 +18,15 @@ Open the project with Unity `2021.3.45f2`, the exact version it was built with.
 
 ### Playing alone
 
-**Playing alone:** matchmaking is off by default, so a single client connects directly to `localhost:7770` (or the server address you set) and plays on its own. With the matchmaker turned on, the shipped `matchmaker-config.json` (matchmaker `3.3.2`) matches 2 to 4 players, with a 20 s expansion that lowers the minimum to 1 and a 30 s ticket expiration. Test the matchmaker with two clients.
+**Playing alone:** matchmaking is off by default, so a single client connects directly to `localhost:7770` (or the server address you set) and plays on its own. With the matchmaker turned on, the shipped `matchmaker-config.json` (matchmaker `3.3.3`) matches 2 to 4 players, with a 20 s expansion that lowers the minimum to 1 and a 30 s ticket expiration. Test the matchmaker with two clients.
 
 ### Known limitation
 
 **Known limitation:** the server does not check that a connecting player holds a matchmaker ticket for this match, so anyone who learns the server address can join. Deployments stop themselves when no one joins or everyone leaves, which limits cost. Before production, validate each player against the match's tickets (`MM_TICKET_IDS` / the matchmaker API) or an auth token.
+
+## Set up with the API
+
+`scripts/edgegap-setup.ps1` (or `.sh`) pushes the server image with short-lived registry credentials, creates the app version and, optionally, a free Edgegap Matchmaker, all through the Edgegap API from `EDGEGAP_API_TOKEN`. See [Set up with the API](Fishnet_v4.1.6R_WebGL_Matchmaker/README.md#set-up-with-the-api).
 
 ## Tutorial
 

@@ -1,5 +1,5 @@
 {
-  "version": "3.3.2",
+  "version": "3.3.3",
   "inspect": true,
   "max_deployment_retry_count": 3,
   "allowed_cors_origins": [
