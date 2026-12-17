@@ -2,7 +2,7 @@
 
 The SpaceEdge FishNet sample on Edgegap dedicated servers. **Start Game** has two modes, selected on the `MatchmakingSystem` object in the `MainMenu` scene:
 
-- **Direct connection (default).** Connects to a server address and port you set. Test locally first, then against a deployment you start from the Edgegap dashboard. No matchmaker is needed.
+- **Direct connection (default).** Connects to a server address and port you set. Test locally first, then against a deployment you start from the Edgegap dashboard or the API. No matchmaker is needed.
 - **Edgegap Matchmaker (opt-in).** Tick **Use Edgegap Matchmaker**. The [Edgegap Matchmaker](https://docs.edgegap.com/learn/matchmaking) groups players, Edgegap starts a dedicated server near them, and every client connects to it automatically.
 
 In both modes the game client holds no Edgegap API token; matchmaker mode only uses the matchmaker's Auth Token, which is safe to ship in clients. The server stops its own Edgegap deployment once the match is empty.
@@ -57,26 +57,70 @@ Without the Editor (CI, scripted tests), `Unity -batchmode -projectPath . -execu
 
 ## 2. Play on an Edgegap server (direct connection)
 
-1. In the plugin, **Upload to Edgegap**: **Application Name** (for example `fishnet-server`), then **Upload image and Create app version**. The plugin pushes the image to your Edgegap registry and opens the dashboard's version form with the image and tag filled in. On it:
-   - Port: replace the form's default port with name `gameport`, port `7770`, protocol **WS**, **TLS Upgrade** on. Edgegap terminates TLS, so browsers connect with `wss://` while the server speaks plain `ws`.
-   - Registry credentials: if the form asks for them, use the username and token from the dashboard's **Container Registry** page, or deployments fail to pull the image.
-   - Keep the version name the plugin proposes (the image tag) and save.
-2. **Deploy to cloud** in the plugin (or Deploy on the version page). On `MatchmakingSystem`, set **Direct Address** to the deployment's host (`<id>.pr.edgegap.net`), **Direct Port** to its external port, and tick **Direct Use Wss**. Rebuild the client and play.
+1. Set up the Edgegap side with the API (registry, image push, app and version). The plugin's **Containerize with Docker** step already built the local image (`fishnet-server:<tag>`, shown in the plugin and in `docker images`). From the repository root:
+   ```powershell
+   $env:EDGEGAP_API_TOKEN = "token <your API token>"      # dashboard: User Settings > Tokens
+   ./scripts/edgegap-setup.ps1 -Image fishnet-server:<tag> -Only registry
+   ```
+   (`./scripts/edgegap-setup.sh --image fishnet-server:<tag> --only registry` on macOS and Linux.) The script pushes the image with short-lived registry credentials, creates the app `fishnet-webgl-matchmaker` and a version named after the tag, with the port `gameport` `7770`, protocol **WS** and **TLS Upgrade** on. Edgegap terminates TLS, so browsers connect with `wss://` while the server speaks plain `ws`. See [Set up with the API](#set-up-with-the-api) for the raw calls.
+   The plugin's **Upload to Edgegap** button is the alternative: it pushes the image and opens the dashboard's version form with the image and tag filled in.
+2. Deploy the new version (the plugin's **Deploy to cloud**, the dashboard, or `POST /v1/deploy`). On `MatchmakingSystem`, set **Direct Address** to the deployment's host (`<id>.pr.edgegap.net`), **Direct Port** to its external port, and tick **Direct Use Wss**. Rebuild the client and play.
 
 The server stops its deployment 120 s after it starts if nobody joins, and 30 s after the last player leaves.
 
 ## 3. Turn on the Edgegap Matchmaker (optional)
 
-1. In `matchmaker-config.json`, set `application.name` / `version` to your app and version, and list every origin that serves the WebGL build in `allowed_cors_origins`.
-2. Dashboard → **Matchmaker** → **Create Matchmaker** → upload the file → **Create and Start**.
-3. In `MainMenu`, copy the **API URL** and **Auth Token** into the `Edgegap` object's **Edgegap Matchmaking Client** (`Base Url`, `Auth Token`), and tick **Use Edgegap Matchmaker** on `MatchmakingSystem`.
+1. In `matchmaker-config.json`, list every origin that serves the WebGL build in `allowed_cors_origins`. The script fills in `application.name` and `application.version` with your app and version.
+2. Create and start the matchmaker with the API (it reuses an instance with the same name), then it prints the **URL** and **token**:
+   ```powershell
+   ./scripts/edgegap-setup.ps1 -Image fishnet-server:<tag>    # everything: registry, app, version, matchmaker
+   ./scripts/edgegap-setup.ps1 -Only matchmaker               # only the matchmaker
+   ```
+   The dashboard's **Matchmaker → Create Matchmaker** (upload the file) works too.
+3. In `MainMenu`, copy the **URL** and **token** into the `Edgegap` object's **Edgegap Matchmaking Client** (`Base Url`, `Auth Token`), and tick **Use Edgegap Matchmaker** on `MatchmakingSystem`.
 4. Rebuild the client, serve it from an origin listed in `allowed_cors_origins` (e.g. `http://localhost:8080`), open two tabs and click **Start Game** in both. The `casual` profile matches 2 to 4 players.
 
-**Playing alone:** with the default direct connection there is no queue: one client connects straight to `localhost:7770` (or the deployment you set) and plays on its own. With the matchmaker on, the shipped `matchmaker-config.json` (matchmaker `3.3.2`) needs at least 2 players (`min_team_size: 2`), with a 20 s expansion that lowers `min_team_size` to 1 and a 30 s `ticket_expiration_period`. With the earlier 5-minute expiration, a lone ticket in our tests did not get a server at the expansion; it only reached `HOST_ASSIGNED` around its expiration. The 30 s expiration keeps that wait short; the lone-player case was not re-tested with it. Test the matchmaker with two clients.
+**Playing alone:** with the default direct connection there is no queue: one client connects straight to `localhost:7770` (or the deployment you set) and plays on its own. With the matchmaker on, the shipped `matchmaker-config.json` (matchmaker `3.3.3`) needs at least 2 players (`min_team_size: 2`), with a 20 s expansion that lowers `min_team_size` to 1 and a 30 s `ticket_expiration_period`. Test the matchmaker with two clients.
 
 ### Shipping a new build
 
-In the plugin, **Upload to Edgegap → Rebuild from Source** builds the server, containerizes it with a fresh timestamp tag and pushes it, then opens the version form again (set the `gameport` WS port with TLS Upgrade and save) → in the matchmaker, **Stop → Edit** `application.version` **→ Start**.
+Rebuild and containerize in the plugin (a fresh timestamp tag), then run `./scripts/edgegap-setup.ps1 -Image fishnet-server:<new tag> -Only registry` to push it and create the new version. For the matchmaker, `PATCH /v3/managed-services/matchmaking/instances/{id}` with the new `application.version` (stop it first, start it after), or delete it with `-Delete` and run the script again.
+
+## Set up with the API
+
+Everything the dashboard does for this sample is also an API call. `scripts/edgegap-setup.ps1` (or `.sh`, needs `curl` and `jq`) runs them all, reads `EDGEGAP_API_TOKEN` from the environment, reuses what already exists and prints the matchmaker URL and token without writing them to a tracked file:
+
+```powershell
+$env:EDGEGAP_API_TOKEN = "token <your API token>"
+./scripts/edgegap-setup.ps1 -Image fishnet-server:<tag>     # registry, image push, app, version, matchmaker
+./scripts/edgegap-setup.ps1 -Delete                          # stop and delete the matchmaker
+```
+
+The same steps with `curl` (`$TOKEN` is the full `token ...` value):
+
+```bash
+API=https://api.edgegap.com
+# 1. Registry project (idempotent), then a short-lived credential for docker login
+curl -s -X POST $API/v3/container-registry -H "authorization: $TOKEN"
+curl -s -X POST $API/v3/container-registry/short-lived-credentials -H "authorization: $TOKEN" \
+  -H 'content-type: application/json' -d '{"label":"fishnet-setup"}'      # id, username, secret
+echo "$SECRET" | docker login registry.edgegap.com --username "$USERNAME" --password-stdin
+docker tag fishnet-server:<tag> registry.edgegap.com/<project>/fishnet-webgl-matchmaker:<tag>
+docker push registry.edgegap.com/<project>/fishnet-webgl-matchmaker:<tag>
+curl -s -X DELETE $API/v3/container-registry/short-lived-credentials/<id> -H "authorization: $TOKEN"
+# 2. App and version
+curl -s -X POST $API/v1/app -H "authorization: $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"fishnet-webgl-matchmaker","is_active":true,"image":"<base64 image>"}'
+curl -s -X POST $API/v1/app/fishnet-webgl-matchmaker/version -H "authorization: $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"<tag>","is_active":true,"docker_repository":"registry.edgegap.com","registry_profile":"Edgegap","docker_image":"<project>/fishnet-webgl-matchmaker","docker_tag":"<tag>","req_cpu":1024,"req_memory":2048,"req_video":0,"max_duration":60,"ports":[{"port":7770,"protocol":"WS","to_check":true,"tls_upgrade":true,"name":"gameport"}]}'
+# 3. Matchmaker: create from matchmaker-config.json (without its "version" key), start, read URL + token
+curl -s -X POST $API/v3/managed-services/matchmaking/instances -H "authorization: $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"fishnet-webgl","config":{...},"tier":"free","location":null,"service_version":"3.3.3"}'
+curl -s -X POST $API/v3/managed-services/matchmaking/instances/<id>/start -H "authorization: $TOKEN"
+curl -s $API/v3/managed-services/matchmaking/instances/<id>/access -H "authorization: $TOKEN"   # url + token
+```
+
+The dashboard stays available as an alternative for each step.
 
 ## Notes
 
